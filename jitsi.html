@@ -1,0 +1,459 @@
+<!-- 
+============================================
+JITSI MEET HTML COMPONENT
+Add this to your Wix Classroom page as an HTML iframe element
+ID: #jitsiFrame
+============================================
+-->
+
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>English Fluency Global - Video Conference</title>
+    <script src='https://meet.jit.si/external_api.js'></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f5f7fa;
+            overflow: hidden;
+        }
+        
+        #meet {
+            width: 100%;
+            height: 100vh;
+        }
+        
+        /* Loading screen */
+        #loading {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            z-index: 1000;
+        }
+        
+        #loading.hidden {
+            display: none;
+        }
+        
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid white;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .loading-text {
+            font-size: 18px;
+            font-weight: 600;
+        }
+        
+        .school-logo {
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+        
+        /* Error screen */
+        #error {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 40px;
+            text-align: center;
+        }
+        
+        #error.visible {
+            display: flex;
+        }
+        
+        .error-icon {
+            font-size: 60px;
+            margin-bottom: 20px;
+        }
+        
+        .error-title {
+            font-size: 24px;
+            font-weight: bold;
+            color: #1f2937;
+            margin-bottom: 10px;
+        }
+        
+        .error-message {
+            color: #6b7280;
+            margin-bottom: 20px;
+        }
+        
+        .retry-button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .retry-button:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+        }
+    </style>
+</head>
+<body>
+    <!-- Loading Screen -->
+    <div id="loading">
+        <div class="school-logo">🌍</div>
+        <div class="spinner"></div>
+        <div class="loading-text">Connecting to English Fluency Global...</div>
+    </div>
+    
+    <!-- Error Screen -->
+    <div id="error">
+        <div class="error-icon">⚠️</div>
+        <h2 class="error-title">Connection Error</h2>
+        <p class="error-message">Unable to connect to the video conference. Please check your internet connection and try again.</p>
+        <button class="retry-button" onclick="retryConnection()">Retry Connection</button>
+    </div>
+    
+    <!-- Jitsi Meet Container -->
+    <div id="meet"></div>
+    
+    <script>
+        // Configuration
+        let jitsiAPI = null;
+        let roomName = '';
+        let displayName = '';
+        let config = {};
+        
+        // Initialize when page loads
+        window.addEventListener('load', function() {
+            console.log('Jitsi HTML component loaded');
+            
+            // Listen for messages from parent Wix page
+            window.addEventListener('message', handleMessage);
+            
+            // Check if we received initialization data from URL hash
+            initializeFromURL();
+        });
+        
+        /**
+         * Handle messages from parent Wix page
+         */
+        function handleMessage(event) {
+            // Security: Verify origin if needed
+            // if (event.origin !== 'https://your-wix-site.com') return;
+            
+            const data = event.data;
+            
+            if (data.action === 'initJitsi') {
+                console.log('Received init command:', data);
+                initJitsi(data.roomName, data.displayName, data.config);
+            } else if (data.action === 'hangup') {
+                hangupCall();
+            } else if (data.action === 'muteAudio') {
+                if (jitsiAPI) jitsiAPI.executeCommand('toggleAudio');
+            } else if (data.action === 'muteVideo') {
+                if (jitsiAPI) jitsiAPI.executeCommand('toggleVideo');
+            }
+        }
+        
+        /**
+         * Initialize from URL parameters (fallback method)
+         */
+        function initializeFromURL() {
+            const params = new URLSearchParams(window.location.search);
+            const room = params.get('room');
+            const name = params.get('name');
+            
+            if (room && name) {
+                console.log('Initializing from URL params');
+                initJitsi(room, name);
+            }
+        }
+        
+        /**
+         * Initialize Jitsi Meet
+         */
+        function initJitsi(room, name, customConfig = {}) {
+            console.log('Initializing Jitsi Meet...');
+            console.log('Room:', room);
+            console.log('Display Name:', name);
+            
+            roomName = room;
+            displayName = name;
+            
+            // Show loading
+            document.getElementById('loading').classList.remove('hidden');
+            document.getElementById('error').classList.remove('visible');
+            
+            // Jitsi Meet configuration
+            const domain = 'meet.jit.si';
+            
+            const options = {
+                roomName: roomName,
+                width: '100%',
+                height: '100%',
+                parentNode: document.querySelector('#meet'),
+                
+                configOverwrite: {
+                    // Disable pre-join page
+                    prejoinPageEnabled: false,
+                    
+                    // Start with audio/video
+                    startWithAudioMuted: false,
+                    startWithVideoMuted: false,
+                    
+                    // Custom branding
+                    defaultLocalDisplayName: displayName,
+                    defaultRemoteDisplayName: 'Participant',
+                    
+                    // Disable deep linking
+                    disableDeepLinking: true,
+                    
+                    // Enable features
+                    enableWelcomePage: false,
+                    enableClosePage: false,
+                    
+                    // Notifications
+                    disableInviteFunctions: true,
+                    
+                    // Recording
+                    fileRecordingsEnabled: false,
+                    liveStreamingEnabled: false,
+                    
+                    // Security
+                    enableLobbyChat: false,
+                    
+                    ...customConfig
+                },
+                
+                interfaceConfigOverwrite: {
+                    // App name
+                    APP_NAME: 'English Fluency Global',
+                    NATIVE_APP_NAME: 'English Fluency Global',
+                    PROVIDER_NAME: 'English Fluency Global',
+                    
+                    // Branding
+                    SHOW_JITSI_WATERMARK: false,
+                    SHOW_WATERMARK_FOR_GUESTS: false,
+                    SHOW_BRAND_WATERMARK: false,
+                    SHOW_POWERED_BY: false,
+                    
+                    // Custom logo (replace with your logo URL)
+                    DEFAULT_LOGO_URL: 'https://your-logo-url.com/logo.png',
+                    DEFAULT_WELCOME_PAGE_LOGO_URL: 'https://your-logo-url.com/logo.png',
+                    
+                    // Toolbar buttons
+                    TOOLBAR_BUTTONS: [
+                        'microphone',
+                        'camera',
+                        'closedcaptions',
+                        'desktop',
+                        'fullscreen',
+                        'fodeviceselection',
+                        'hangup',
+                        'chat',
+                        'raisehand',
+                        'videoquality',
+                        'filmstrip',
+                        'settings',
+                        'tileview',
+                        'videobackgroundblur',
+                        'help'
+                    ],
+                    
+                    // Disable features
+                    DISABLE_VIDEO_BACKGROUND: false,
+                    DISABLE_RINGING: false,
+                    
+                    // Mobile
+                    MOBILE_APP_PROMO: false,
+                    
+                    // Settings
+                    SETTINGS_SECTIONS: ['devices', 'language', 'moderator', 'profile'],
+                    
+                    // Film strip
+                    FILM_STRIP_MAX_HEIGHT: 120,
+                    
+                    // Display name
+                    DEFAULT_REMOTE_DISPLAY_NAME: 'Participant',
+                    DEFAULT_LOCAL_DISPLAY_NAME: displayName
+                },
+                
+                // User info
+                userInfo: {
+                    displayName: displayName,
+                    email: '' // Optional
+                }
+            };
+            
+            try {
+                // Create Jitsi Meet API instance
+                jitsiAPI = new JitsiMeetExternalAPI(domain, options);
+                
+                // Event listeners
+                jitsiAPI.addEventListener('videoConferenceJoined', onConferenceJoined);
+                jitsiAPI.addEventListener('videoConferenceLeft', onConferenceLeft);
+                jitsiAPI.addEventListener('readyToClose', onReadyToClose);
+                jitsiAPI.addEventListener('participantJoined', onParticipantJoined);
+                jitsiAPI.addEventListener('participantLeft', onParticipantLeft);
+                jitsiAPI.addEventListener('errorOccurred', onError);
+                
+                console.log('Jitsi Meet initialized successfully');
+                
+            } catch (error) {
+                console.error('Error initializing Jitsi:', error);
+                showError();
+            }
+        }
+        
+        /**
+         * Event: Conference joined
+         */
+        function onConferenceJoined(event) {
+            console.log('Conference joined:', event);
+            
+            // Hide loading screen
+            document.getElementById('loading').classList.add('hidden');
+            
+            // Notify parent window
+            notifyParent('conferenceJoined', event);
+        }
+        
+        /**
+         * Event: Conference left
+         */
+        function onConferenceLeft(event) {
+            console.log('Conference left:', event);
+            notifyParent('conferenceLeft', event);
+        }
+        
+        /**
+         * Event: Ready to close
+         */
+        function onReadyToClose(event) {
+            console.log('Ready to close:', event);
+            notifyParent('readyToClose', event);
+            
+            // Clean up
+            if (jitsiAPI) {
+                jitsiAPI.dispose();
+                jitsiAPI = null;
+            }
+        }
+        
+        /**
+         * Event: Participant joined
+         */
+        function onParticipantJoined(event) {
+            console.log('Participant joined:', event);
+            notifyParent('participantJoined', event);
+        }
+        
+        /**
+         * Event: Participant left
+         */
+        function onParticipantLeft(event) {
+            console.log('Participant left:', event);
+            notifyParent('participantLeft', event);
+        }
+        
+        /**
+         * Event: Error occurred
+         */
+        function onError(event) {
+            console.error('Jitsi error:', event);
+            showError();
+            notifyParent('error', event);
+        }
+        
+        /**
+         * Show error screen
+         */
+        function showError() {
+            document.getElementById('loading').classList.add('hidden');
+            document.getElementById('error').classList.add('visible');
+        }
+        
+        /**
+         * Retry connection
+         */
+        function retryConnection() {
+            if (roomName && displayName) {
+                initJitsi(roomName, displayName, config);
+            }
+        }
+        
+        /**
+         * Hangup call
+         */
+        function hangupCall() {
+            if (jitsiAPI) {
+                jitsiAPI.executeCommand('hangup');
+            }
+        }
+        
+        /**
+         * Notify parent window of events
+         */
+        function notifyParent(eventType, data) {
+            if (window.parent) {
+                window.parent.postMessage({
+                    source: 'jitsi',
+                    event: eventType,
+                    data: data
+                }, '*');
+            }
+        }
+        
+        /**
+         * Expose API for external control
+         */
+        window.jitsiControl = {
+            hangup: hangupCall,
+            muteAudio: function() {
+                if (jitsiAPI) jitsiAPI.executeCommand('toggleAudio');
+            },
+            muteVideo: function() {
+                if (jitsiAPI) jitsiAPI.executeCommand('toggleVideo');
+            },
+            getParticipants: function() {
+                if (jitsiAPI) return jitsiAPI.getParticipantsInfo();
+                return [];
+            }
+        };
+    </script>
+</body>
+</html>
